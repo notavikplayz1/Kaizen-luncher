@@ -1,0 +1,54 @@
+name: Kaizen debug APK
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Get source zip from Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download src --repo "$GITHUB_REPOSITORY" --pattern '*.zip'
+          unzip -q *.zip
+          rm *.zip
+      - name: Get submodules and init git
+        run: |
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/MojoLauncher/MojoLauncher up
+          for d in glfw sdl mojoexec NoBlocklist; do mkdir -p Kaizen/$d; cp -r up/$d/. Kaizen/$d/; rm -rf Kaizen/$d/.git; done
+          rm -rf up
+          cd Kaizen
+          git init -q
+          git add -A
+          git -c user.name=ci -c user.email=ci@local commit -qm build
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install NDK and CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.5"
+      - name: Build
+        working-directory: Kaizen
+        run: gradle :app_mojo:assembleFullDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kaizen-apk
+          path: Kaizen/app_mojo/build/outputs/apk/**/*.apk
+      - name: Decompile APK to apktool SRC zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo iBotPeaches/Apktool --pattern 'apktool_*.jar' --output apktool.jar
+          APK=$(find Kaizen/app_mojo/build/outputs/apk -name '*.apk' | head -1)
+          java -jar apktool.jar d "$APK" -o Kaizen_src
+          zip -qr Kaizen_apktool_SRC.zip Kaizen_src
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kaizen-apktool-src
+          path: Kaizen_apktool_SRC.zip
